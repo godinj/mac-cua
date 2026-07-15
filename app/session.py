@@ -855,16 +855,22 @@ class SessionManager:
             # Fast path: just check that the window's PID is still alive.
             # Skip the expensive AX window re-matching unless the PID is gone.
             window_pid = screenshot.get_window_pid(cached.target.window_id)
-            if window_pid is not None:
+            if window_pid == cached.target.pid:
                 cached.target.window_pid = window_pid
                 self._track_session(cached)
                 return cached
-            # Window gone — try full refresh before dropping
-            self._refresh_window(cached)
-            if cached.target.ax_window is not None:
-                self._track_session(cached)
-                return cached
-            self._drop_session(cached.target.window_id)
+            if window_pid is not None:
+                # Window numbers are reused by macOS. Rebuild the session for
+                # the requested app rather than sending a cached click to the
+                # new owner of the recycled window ID.
+                self._drop_session(cached.target.window_id)
+            else:
+                # Window gone — try full refresh before dropping.
+                self._refresh_window(cached)
+                if cached.target.ax_window is not None:
+                    self._track_session(cached)
+                    return cached
+                self._drop_session(cached.target.window_id)
 
         info = apps.resolve_app(app)
         bundle_id = info.bundle_id
@@ -964,8 +970,10 @@ class SessionManager:
 
         existing = self._sessions.get(window_id)
         if existing is not None:
-            existing.target.window_pid = window_pid
-            return existing
+            if window_pid == existing.target.pid:
+                existing.target.window_pid = window_pid
+                return existing
+            self._drop_session(window_id)
 
         info = apps.resolve_running_app_by_pid(window_pid)
         bundle_id = info.bundle_id if info is not None else f"pid.{window_pid}"
@@ -2782,7 +2790,7 @@ class SessionManager:
                     sx, sy = cg_input.window_to_screen_coords(
                         t.window_id, float(x), float(y), session.screenshot_size,
                     )
-                    deliver_click(
+                    delivery = deliver_click(
                         pid=t.window_pid,
                         point=CGPointMake(sx, sy),
                         button=button,
@@ -2791,6 +2799,11 @@ class SessionManager:
                         source=session.event_source,
                         confirmation_tap=session.delivery_tap,
                     )
+                    if not delivery.transport_confirmed:
+                        # A transport timeout does not prove the target rejected the
+                        # click. Do not retry via AX, which could invoke the action
+                        # twice; the fresh snapshot is the semantic check.
+                        return f"Posted click at ({x}, {y}) (CGEventPostToPid; delivery unconfirmed)"
                 else:
                     cg_input.click_at(
                         t.window_pid,
@@ -2862,14 +2875,6 @@ class SessionManager:
                             ActionVerificationResult.TRANSIENT_OPENED,
                         }:
                             raise InputError("Coordinate click had no observed effect after refresh")
-                    from app._lib.confirmed_verification import ExpectedDiff
-                    after_snapshot_coord = self._capture_element_snapshot(session, None)
-                    self._compute_delivery_verdict(
-                        session, before_snapshot_coord, after_snapshot_coord,
-                        transport_confirmed=True,
-                        fallback_used=False,
-                        expected=ExpectedDiff.FOCUS_OR_LAYOUT,
-                    )
                     return f"Clicked at ({x}, {y}) (CGEventPostToPid, refreshed window)"
                 except InputError as retry_exc:
                     logger.debug(

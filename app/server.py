@@ -71,7 +71,7 @@ TOOL_DEFS = [
                 "element_index": {"type": "string", "description": "Element index from accessibility tree"},
                 "x": {"type": "number", "description": "X coordinate in the screenshot's pixel space (origin at top-left)"},
                 "y": {"type": "number", "description": "Y coordinate in the screenshot's pixel space (origin at top-left)"},
-                "click_count": {"type": "integer", "description": "Number of clicks (default 1)", "default": 1},
+                "click_count": {"type": "integer", "description": "Number of clicks (default 1)", "default": 1, "minimum": 1},
                 "mouse_button": {
                     "type": "string",
                     "enum": ["left", "right", "middle"],

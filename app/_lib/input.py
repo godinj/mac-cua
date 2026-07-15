@@ -214,6 +214,8 @@ def _post_click(
 ) -> None:
     if button not in _BUTTON_MAP:
         raise InputError(f"Unknown mouse button: {button}")
+    if count < 1:
+        raise InputError(f"Click count must be at least 1: {count}")
 
     btn, down_type, up_type = _BUTTON_MAP[button]
     src = source if source is not None else _source
@@ -226,6 +228,10 @@ def _post_click(
         if click_num > 1:
             time.sleep(_DOUBLE_CLICK_INTERVAL)
 
+        # AppKit associates the mouse-down and mouse-up of one click by event
+        # number. Chromium/Electron may discard pairs whose numbers differ.
+        event_number = _mouse_counter.next()
+
         down = CGEventCreateMouseEvent(src, down_type, point, btn)
         if down is None:
             raise CGEventError("cg_event_creation_failed: mouseDown")
@@ -234,7 +240,7 @@ def _post_click(
             window_id=window_id,
             pressure=_MOUSE_PRESSURE,
             click_state=click_num,
-            event_number=_mouse_counter.next(),
+            event_number=event_number,
         )
         CGEventPostToPid(pid, down)
 
@@ -248,7 +254,7 @@ def _post_click(
             window_id=window_id,
             pressure=0.0,
             click_state=click_num,
-            event_number=_mouse_counter.next(),
+            event_number=event_number,
         )
         CGEventPostToPid(pid, up)
 
@@ -614,6 +620,8 @@ def deliver_click(
     """
     if button not in _BUTTON_MAP:
         raise InputError(f"Unknown mouse button: {button}")
+    if count < 1:
+        raise InputError(f"Click count must be at least 1: {count}")
 
     btn, down_type, up_type = _BUTTON_MAP[button]
     src = source if source is not None else _source
@@ -623,6 +631,8 @@ def deliver_click(
         if click_num > 1:
             time.sleep(_DOUBLE_CLICK_INTERVAL)
 
+        event_number = _mouse_counter.next()
+
         down = CGEventCreateMouseEvent(src, down_type, point, btn)
         if down is None:
             raise CGEventError("cg_event_creation_failed: mouseDown")
@@ -631,7 +641,7 @@ def deliver_click(
             window_id=window_id,
             pressure=_MOUSE_PRESSURE,
             click_state=click_num,
-            event_number=_mouse_counter.next(),
+            event_number=event_number,
         )
         confirmation_tap.reset()
         CGEventPostToPid(pid, down)
@@ -648,7 +658,7 @@ def deliver_click(
             window_id=window_id,
             pressure=0.0,
             click_state=click_num,
-            event_number=_mouse_counter.next(),
+            event_number=event_number,
         )
         confirmation_tap.reset()
         CGEventPostToPid(pid, up)

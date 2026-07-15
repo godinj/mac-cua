@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import call, patch, sentinel
+from unittest.mock import MagicMock, call, patch, sentinel
 
 from app._lib import input as cg_input
 
@@ -107,10 +107,68 @@ class InputTests(unittest.TestCase):
             call(down, cg_input.kCGMouseEventWindowUnderMousePointer, 77),
             call(down, cg_input.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, 77),
             call(up, cg_input.kCGMouseEventClickState, 1),
-            call(up, cg_input.kCGMouseEventNumber, 2),
+            call(up, cg_input.kCGMouseEventNumber, 1),
             call(up, cg_input.kCGMouseEventWindowUnderMousePointer, 77),
             call(up, cg_input.kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, 77),
         ])
+
+    def test_post_double_click_pairs_mouse_event_numbers(self) -> None:
+        events = [object() for _ in range(4)]
+
+        with (
+            patch.object(cg_input, "_mouse_counter", cg_input._MouseEventCounter()),
+            patch("app._lib.input.CGEventCreateMouseEvent", side_effect=events),
+            patch("app._lib.input.CGEventSetDoubleValueField"),
+            patch("app._lib.input.CGEventSetIntegerValueField") as set_int_mock,
+            patch("app._lib.input.CGEventPostToPid"),
+            patch("app._lib.input.time.sleep"),
+        ):
+            cg_input._post_click(456, sentinel.point, "left", 2)
+
+        event_numbers = [
+            args[0][2]
+            for args in set_int_mock.call_args_list
+            if args[0][1] == cg_input.kCGMouseEventNumber
+        ]
+        self.assertEqual(event_numbers, [1, 1, 2, 2])
+
+    def test_post_click_rejects_non_positive_count(self) -> None:
+        with self.assertRaisesRegex(cg_input.InputError, "at least 1"):
+            cg_input._post_click(456, sentinel.point, "left", 0)
+
+    def test_deliver_click_pairs_event_numbers_and_confirms_each_event(self) -> None:
+        down = object()
+        up = object()
+        confirmation_tap = MagicMock()
+        confirmation_tap.wait.return_value = True
+
+        with (
+            patch.object(cg_input, "_mouse_counter", cg_input._MouseEventCounter()),
+            patch("app._lib.input.CGEventCreateMouseEvent", side_effect=[down, up]),
+            patch("app._lib.input.CGEventSetDoubleValueField"),
+            patch("app._lib.input.CGEventSetIntegerValueField") as set_int_mock,
+            patch("app._lib.input.CGEventPostToPid"),
+            patch("app._lib.input.time.sleep"),
+        ):
+            result = cg_input.deliver_click(
+                pid=456,
+                point=sentinel.point,
+                button="left",
+                count=1,
+                window_id=77,
+                source=None,
+                confirmation_tap=confirmation_tap,
+            )
+
+        event_numbers = [
+            args[0][2]
+            for args in set_int_mock.call_args_list
+            if args[0][1] == cg_input.kCGMouseEventNumber
+        ]
+        self.assertEqual(event_numbers, [1, 1])
+        self.assertTrue(result.transport_confirmed)
+        self.assertEqual(confirmation_tap.reset.call_count, 2)
+        self.assertEqual(confirmation_tap.wait.call_count, 2)
 
     def test_type_text_prefers_keycode_path_for_ascii(self) -> None:
         with (

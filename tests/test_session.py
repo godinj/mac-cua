@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch, sentinel
 from app._lib.action_verification import ActionVerificationResult, VerificationContract
 from app._lib.apps import AppInfo
 from app._lib.flags import FeatureFlags
+from app._lib.input import DeliveryResult
 from app._lib.errors import AutomationError, UserInterruptionError
 from app._lib.graphs import TransientSurface
 from app._lib.screenshot import WindowInfo
@@ -67,11 +68,11 @@ class SessionManagerTests(unittest.TestCase):
         )
         manager._sessions[77] = session
 
-        with patch("app.session.screenshot.get_window_pid", return_value=222):
+        with patch("app.session.screenshot.get_window_pid", return_value=111):
             result = manager.get_or_create_session_for_window(77)
 
         self.assertIs(result, session)
-        self.assertEqual(session.target.window_pid, 222)
+        self.assertEqual(session.target.window_pid, 111)
 
     def test_get_or_create_session_for_window_falls_back_across_running_apps(self) -> None:
         manager = SessionManager()
@@ -154,12 +155,46 @@ class SessionManagerTests(unittest.TestCase):
         with (
             patch.object(manager, "_refresh_window") as refresh_window,
             patch("app.session.apps.resolve_app") as resolve_app,
+            patch("app.session.screenshot.get_window_pid", return_value=None),
         ):
             result = manager.get_or_create_session("Finder")
 
         self.assertIs(result, session)
         refresh_window.assert_called_once_with(session)
         resolve_app.assert_not_called()
+
+    def test_get_or_create_session_rebuilds_when_window_id_owner_changes(self) -> None:
+        manager = SessionManager()
+        session = AppSession(
+            target=AppTarget(
+                bundle_id="com.tinyspeck.slackmacgap",
+                pid=111,
+                window_id=77,
+                window_pid=111,
+                ax_app=object(),
+                ax_window=object(),
+            )
+        )
+        manager._sessions[77] = session
+        manager._bundle_to_window[session.target.bundle_id] = 77
+
+        with (
+            patch("app.session.screenshot.get_window_pid", side_effect=[222, 111]),
+            patch("app.session.apps.resolve_app", return_value=AppInfo(
+                name="Slack",
+                bundle_id="com.tinyspeck.slackmacgap",
+                pid=111,
+                running=True,
+            )),
+            patch("app.session.apps.get_ax_app_for_bundle", return_value=(object(), 111)),
+            patch("app.session.accessibility.get_key_window", return_value=object()),
+            patch("app.session.screenshot.find_window_id_for_ax_window", return_value=78),
+        ):
+            result = manager.get_or_create_session("Slack")
+
+        self.assertIsNot(result, session)
+        self.assertEqual(result.target.window_id, 78)
+        self.assertEqual(result.target.pid, 111)
 
     def test_get_or_create_session_uses_window_fallback_when_signature_matching_fails(self) -> None:
         manager = SessionManager()
@@ -1435,6 +1470,43 @@ class SessionManagerTests(unittest.TestCase):
             screenshot_size=None,
             source=None,
         )
+
+    def test_handle_coordinate_click_reports_unconfirmed_delivery_without_retrying(self) -> None:
+        manager = SessionManager()
+        session = AppSession(
+            target=AppTarget(
+                bundle_id="com.tinyspeck.slackmacgap",
+                pid=111,
+                window_id=77,
+                window_pid=111,
+                ax_app=object(),
+                ax_window=object(),
+            ),
+            input_strategy=InputStrategy(AppType.ELECTRON),
+            app_type=AppType.ELECTRON,
+            event_source=object(),
+            delivery_tap=object(),
+        )
+
+        with (
+            patch("app.session.feature_flags.confirmed_delivery", True),
+            patch.object(manager, "_to_screen_coords", return_value=(300.0, 200.0)),
+            patch.object(manager, "_try_ax_hit_test_click_at_point", return_value=None),
+            patch("app.session.cg_input.window_to_screen_coords", return_value=(300.0, 200.0)),
+            patch(
+                "app._lib.input.deliver_click",
+                return_value=DeliveryResult(False, False, False),
+            ) as deliver_click,
+            patch("app.session.cg_input.click_at") as click_at,
+        ):
+            result = manager._handle_click(session, {"x": 10, "y": 20})
+
+        self.assertEqual(
+            result,
+            "Posted click at (10, 20) (CGEventPostToPid; delivery unconfirmed)",
+        )
+        deliver_click.assert_called_once()
+        click_at.assert_not_called()
 
     def test_click_point_for_node_uses_visible_intersection(self) -> None:
         manager = SessionManager()
