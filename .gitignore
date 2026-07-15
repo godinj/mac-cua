@@ -25,7 +25,6 @@ venv/
 # AI agent config
 .claude/
 .agents/
-AGENTS.md
 CLAUDE.md
 
 # Testing / Coverage
